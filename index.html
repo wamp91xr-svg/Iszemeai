@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Iszeme AI</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#161c0f">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="favicon-64.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#f3f6e8;--surface:#fff;--text:#1d2412;--muted:#66704f;--accent:#6b8a35;--onaccent:#fff;--user:#e3ebc9;--border:#d3dcb6;--code:#eaf0d6}
+@media (prefers-color-scheme:dark){:root{--bg:#161c0f;--surface:#1f2815;--text:#eef2dc;--muted:#a3ae88;--accent:#9bb36a;--onaccent:#10150a;--user:#2e3a1d;--border:#36432a;--code:#121709;color-scheme:dark}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--text);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid var(--border)}
+header h1{font:600 18px/1 Georgia,serif;margin:0;display:flex;gap:10px;align-items:center}
+header img{width:34px;height:34px;border-radius:9px}
+.tools{display:flex;gap:8px}
+button{font:inherit;cursor:pointer}
+.ghost{background:none;border:1px solid var(--border);color:var(--muted);border-radius:8px;padding:5px 10px;font-size:13px}
+#log{flex:1;overflow-y:auto;padding:20px 16px;max-width:760px;width:100%;margin:0 auto}
+.empty{text-align:center;margin-top:8vh}
+.empty img{width:120px;height:120px;border-radius:28px}
+.empty h2{font:500 26px/1.2 Georgia,serif;margin:14px 0 6px}
+.empty p{color:var(--muted);margin:0 0 18px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.chip{background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:999px;padding:8px 14px;font-size:14px}
+.msg{margin:0 0 18px;display:flex}.msg.user{justify-content:flex-end}
+.bubble{max-width:88%;overflow-wrap:anywhere}
+.user .bubble{background:var(--user);padding:10px 14px;border-radius:16px;white-space:pre-wrap}
+.bot .bubble{max-width:100%}
+.bubble pre{background:var(--code);border:1px solid var(--border);border-radius:8px;padding:10px 12px;overflow-x:auto;font-size:13px}
+.bubble code{background:var(--code);border-radius:4px;padding:1px 5px;font-size:.9em}
+.bubble pre code{background:none;padding:0}
+.bubble p{margin:0 0 .7em}.bubble ul{margin:0 0 .7em;padding-left:1.3em}
+.err{color:#b3261e}
+form{display:flex;gap:8px;align-items:flex-end;max-width:760px;width:100%;margin:0 auto;padding:10px 16px 14px}
+textarea{flex:1;resize:none;max-height:160px;background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:14px;padding:11px 14px;font:inherit;outline:none}
+textarea:focus{border-color:var(--accent)}
+#send{background:var(--accent);color:var(--onaccent);border:0;border-radius:12px;width:42px;height:42px;font-size:18px}
+#send:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<header>
+  <h1><img src="icon-192.png" alt="">Iszeme AI</h1>
+  <div class="tools"><button class="ghost" id="install" hidden type="button">Install</button><button class="ghost" id="clear" type="button">New chat</button></div>
+</header>
+<div id="log"></div>
+<form id="f">
+  <textarea id="in" dir="auto" rows="1" placeholder="Ask Iszeme AI anything, in any language…" autocomplete="off"></textarea>
+  <button id="send" type="submit" aria-label="Send">↑</button>
+</form>
+<script>
+// ====== SETTINGS: put your Cloudflare Worker address here (see README.md) ======
+const API_URL = "https://YOUR-WORKER.workers.dev";
+// ===============================================================================
+const $=id=>document.getElementById(id);
+const log=$("log"),input=$("in"),send=$("send");
+let history=[];try{history=JSON.parse(localStorage.getItem("iszeme_chat")||"[]")}catch(e){}
+let busy=false;
+const SUG=["Explain something complicated simply","Help me write a message","Brainstorm ideas with me","Help me plan my week"];
+function save(){try{localStorage.setItem("iszeme_chat",JSON.stringify(history.slice(-40)))}catch(e){}}
+function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}
+function md(t){
+  return esc(t).split(/```/).map((p,i)=>{
+    if(i%2)return "<pre><code>"+p.replace(/^\w*\n/,"")+"</code></pre>";
+    return p.split(/\n{2,}/).map(b=>{
+      b=b.trim();if(!b)return "";
+      const inl=s=>s.replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<strong>$1</strong>").replace(/\*([^*\n]+)\*/g,"<em>$1</em>");
+      const ls=b.split("\n");
+      if(ls.every(l=>/^\s*([-*]|\d+\.)\s/.test(l)))return "<ul>"+ls.map(l=>"<li>"+inl(l.replace(/^\s*([-*]|\d+\.)\s/,""))+"</li>").join("")+"</ul>";
+      return "<p>"+inl(ls.join("<br>"))+"</p>";
+    }).join("");
+  }).join("");
+}
+function addMsg(role,text,html){
+  const m=document.createElement("div");m.className="msg "+role;
+  const b=document.createElement("div");b.className="bubble";b.dir="auto";
+  if(html)b.innerHTML=text;else b.textContent=text;
+  m.appendChild(b);log.appendChild(m);log.scrollTop=log.scrollHeight;return b;
+}
+function renderAll(){
+  log.innerHTML="";
+  if(!history.length){
+    const d=document.createElement("div");d.className="empty";
+    d.innerHTML='<img src="icon-192.png" alt=""><h2>Hi, I’m Iszeme AI</h2><p>Ask me anything, in any language.</p>';
+    const c=document.createElement("div");c.className="chips";
+    SUG.forEach(s=>{const b=document.createElement("button");b.type="button";b.className="chip";b.textContent=s;b.onclick=()=>{input.value=s;ask()};c.appendChild(b)});
+    d.appendChild(c);log.appendChild(d);return;
+  }
+  history.forEach(m=>m.role==="user"?addMsg("user",m.content):addMsg("bot",md(m.content),true));
+}
+async function ask(){
+  const text=input.value.trim();if(!text||busy)return;
+  if(API_URL.includes("YOUR-WORKER")){log.innerHTML="";addMsg("bot","<p class='err'>Setup needed: open index.html and put your Worker address in API_URL. See README.md.</p>",true);return}
+  if(!history.length)log.innerHTML="";
+  busy=true;send.disabled=true;input.value="";input.style.height="auto";
+  addMsg("user",text);history.push({role:"user",content:text});
+  const bubble=addMsg("bot","<em>Thinking…</em>",true);
+  try{
+    const r=await fetch(API_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({messages:history.slice(-20)})});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(data.error||("Server error "+r.status));
+    bubble.innerHTML=md(data.text);history.push({role:"assistant",content:data.text});save();
+  }catch(e){
+    history.pop();bubble.innerHTML="";
+    const s=document.createElement("span");s.className="err";s.textContent=(e&&e.message)||"Something went wrong. Check your connection and try again.";bubble.appendChild(s);
+  }
+  busy=false;send.disabled=false;log.scrollTop=log.scrollHeight;input.focus();
+}
+$("f").addEventListener("submit",e=>{e.preventDefault();ask()});
+input.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.shiftKey&&!/Mobi|Android/i.test(navigator.userAgent)){e.preventDefault();ask()}});
+input.addEventListener("input",()=>{input.style.height="auto";input.style.height=Math.min(input.scrollHeight,160)+"px"});
+$("clear").onclick=()=>{if(busy)return;history=[];save();renderAll()};
+let dp=null;
+addEventListener("beforeinstallprompt",e=>{e.preventDefault();dp=e;$("install").hidden=false});
+$("install").onclick=async()=>{if(!dp)return;dp.prompt();await dp.userChoice;dp=null;$("install").hidden=true};
+if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));
+renderAll();
+</script>
+</body>
+</html>
