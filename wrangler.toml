@@ -1,6 +1,0 @@
-name = "iszeme-ai"
-main = "worker.js"
-compatibility_date = "2026-01-01"
-
-[vars]
-ALLOWED_ORIGIN = "*"   # change to your site address after testing, e.g. https://yourname.github.io
